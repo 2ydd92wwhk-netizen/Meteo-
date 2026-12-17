@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Météo</title>
+<meta name="claude:search" content="Application météo en français : prévisions détaillées sur 5 jours, températures sur 15 jours et tendance sur plusieurs semaines. Recherche de ville, favoris, précipitations en mm, neige en cm et limite pluie-neige. Thème clair ou sombre automatique, proche d’une appli météo pour iPhone.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Météo">
+<meta name="theme-color" content="#0c1a20">
+<style>
+:root{color-scheme:light dark;--bg:#eef3f1;--tx:#12303a;--mu:#5f7780;--ac:#0e7c86;--ln:#d3dfdc;--rain:#2f7fc4;--snow:#6a6fd8;--bar:#dbe6e3;box-sizing:border-box}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1a20;--tx:#e4eeee;--mu:#8ba2a8;--ac:#4cc3cc;--ln:#1e3640;--rain:#5aaaf0;--snow:#9a9ff5;--bar:#162b34}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--tx);font:16px/1.4 "Avenir Next",system-ui,-apple-system,sans-serif;padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px);max-width:640px;margin:0 auto}
+h1{font-size:26px;margin:18px 0 2px;letter-spacing:-.02em}
+.mu{color:var(--mu);font-size:13px}
+.bar{display:flex;gap:8px;margin:12px 0 6px;position:relative}
+input{flex:1;font:inherit;padding:10px 12px;border:1px solid var(--ln);border-radius:10px;background:transparent;color:var(--tx);min-width:0}
+button{font:inherit;color:var(--tx);background:transparent;border:1px solid var(--ln);border-radius:10px;padding:8px 12px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button.on{background:var(--ac);color:var(--bg);border-color:var(--ac)}
+#res{position:absolute;top:46px;left:0;right:0;background:var(--bg);border:1px solid var(--ln);border-radius:10px;z-index:5;display:none;overflow:hidden}
+#res div{padding:10px 12px;border-bottom:1px solid var(--ln);cursor:pointer}
+#res div:last-child{border:0}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chip{padding:4px 6px 4px 10px;font-size:14px;display:flex;gap:6px;align-items:center}
+.chip i{font-style:normal;color:var(--mu);padding:0 4px}
+.top{display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px}
+.tabs{display:flex;gap:6px;margin:10px 0}
+.tabs button{flex:1}
+.day{margin:20px 0 4px;font-weight:600;text-transform:capitalize}
+.row{display:grid;grid-template-columns:62px 28px 66px 1fr;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--ln)}
+.row b{font-weight:500}
+.t{font-variant-numeric:tabular-nums}
+.pr{font-size:13px}
+.track{height:5px;background:var(--bar);border-radius:3px;margin-top:4px;overflow:hidden;display:flex}
+.track i{display:block;height:100%}
+.sn{color:var(--snow)}.rn{color:var(--rain)}
+.wk{padding:12px 0;border-bottom:1px solid var(--ln)}
+.wk b{display:block}
+.note{font-size:13px;color:var(--mu);margin-top:16px}
+.rel{letter-spacing:2px;color:var(--ac);font-size:11px}
+</style>
+</head>
+<body>
+<h1>Météo</h1>
+<div class="mu">Modèles croisés selon l’horizon</div>
+<div class="bar"><input id="q" placeholder="Rechercher une ville" autocomplete="off"><button id="loc" aria-label="Ma position">📍</button><div id="res"></div></div>
+<div class="chips" id="favs"></div>
+<div class="top"><div><b id="name"></b><div class="mu" id="sub"></div></div><button id="star" aria-label="Favori">☆</button></div>
+<div class="tabs"><button data-t="d" class="on">5 jours</button><button data-t="j">15 jours</button><button data-t="e">Tendance</button></div>
+<div class="tabs" id="sub3"><button data-m="3h" class="on">Par 3 h</button><button data-m="p">Matin · Après-midi · Nuit</button></div>
+<div id="out"></div>
+<p class="note">Précipitations en mm ; neige en cm avec la limite pluie-neige estimée (isotherme 0 °C moins 300 m environ). Données Open-Meteo : AROME de 0 à 48 h, ECMWF au-delà, ensemble GFS (35 jours) pour la tendance.</p>
+<script>
+const $=s=>document.querySelector(s);
+const M=["meteofrance_arome_france_hd","ecmwf_ifs025"];
+let fav=[],cur={n:"Marseille",lat:43.2965,lon:5.3698,sub:"Provence-Alpes-Côte d’Azur, France"},tab="d",mode="3h",D=null;
+try{fav=JSON.parse(localStorage.getItem("fav")||"[]");const c=JSON.parse(localStorage.getItem("cur")||"null");if(c)cur=c}catch(e){}
+function save(){try{localStorage.setItem("fav",JSON.stringify(fav));localStorage.setItem("cur",JSON.stringify(cur))}catch(e){}}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const j=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+const ic=c=>c==null?"–":c==0?"☀️":c<3?"⛅":c==3?"☁️":c<50?"🌫️":c<60?"🌦️":c<70?"🌧️":c<80?"🌨️":c<83?"🌦️":c<90?"🌨️":"⛈️";
+const r1=x=>Math.round(x*10)/10;
+const lim=fl=>fl==null?null:Math.max(0,Math.round((fl-300)/50)*50);
+const addDay=(s,n)=>{const d=new Date(s+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+const lab=s=>new Date(s+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric",month:"short"});
+
+function merge(hr,vars){
+  const o={time:hr.time};
+  vars.forEach(v=>{o[v]=hr.time.map((_,i)=>{for(const m of M){const x=hr[v+"_"+m];if(x&&x[i]!=null)return x[i]}return hr[v]?hr[v][i]:null})});
+  const a=hr["temperature_2m_"+M[0]];
+  o.src=hr.time.map((_,i)=>a&&a[i]!=null?1:0);
+  return o;
+}
+function pct(a,p){const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.floor(p*(s.length-1)+.5))]}
+
+async function load(){
+  $("#out").innerHTML='<p class="mu">Chargement…</p>';
+  const b=`latitude=${cur.lat}&longitude=${cur.lon}&timezone=auto`,api="https://api.open-meteo.com/v1/forecast?"+b;
+  try{
+    const [h,d,e]=await Promise.all([
+      j(`${api}&models=${M.join(",")}&forecast_days=6&hourly=temperature_2m,precipitation,snowfall,weather_code,freezing_level_height`),
+      j(`${api}&forecast_days=16&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum&hourly=freezing_level_height`),
+      j(`https://ensemble-api.open-meteo.com/v1/ensemble?${b}&models=gfs_seamless&forecast_days=35&hourly=temperature_2m,precipitation`).catch(()=>null)
+    ]);
+    D={H:merge(h.hourly,["temperature_2m","precipitation","snowfall","weather_code","freezing_level_height"]),d:d.daily,fl:d.hourly.freezing_level_height,e:e&&e.hourly};
+    render();
+  }catch(err){$("#out").innerHTML='<p>Impossible de charger les données. Vérifie ta connexion et réessaie.</p>'}
+}
+
+function bars(p,s){
+  const wp=Math.min(100,p*8),ws=Math.min(100,s*8);
+  return `<div class="track"><i style="width:${wp}%;background:var(--rain)"></i><i style="width:${ws}%;background:var(--snow)"></i></div>`;
+}
+function precipHtml(p,s,fl){
+  let t=`<span class="rn">${r1(p)} mm</span>`;
+  if(s>0.05){const l=lim(fl);t+=` · <span class="sn">❄ ${r1(s)} cm${l!=null?` · pluie/neige ≈ ${l} m`:""}</span>`}
+  return `<div class="pr">${t}</div>${bars(p,s)}`;
+}
+
+function viewD(){
+  const H=D.H,g=new Map(),t0=H.time[0].slice(0,10),end=addDay(t0,5);
+  H.time.forEach((t,i)=>{
+    const dt=t.slice(0,10),h=+t.slice(11,13);let day=dt,key,l;
+    if(mode=="3h"){const s=h-h%3;key=dt+s;l=String(s).padStart(2,"0")+" h"}
+    else if(h<6){day=addDay(dt,-1);key=day+"n";l="Nuit"}
+    else if(h<12){key=dt+"m";l="Matin"}
+    else if(h<18){key=dt+"a";l="Après-midi"}
+    else{key=dt+"n";l="Nuit"}
+    if(day<t0||day>=end)return;
+    if(!g.has(key))g.set(key,{day,l,n:0,t:0,tn:99,tx:-99,p:0,s:0,fl:0,fn:0,c:0,a:0});
+    const o=g.get(key),T=H.temperature_2m[i];
+    o.n++;o.t+=T;o.tn=Math.min(o.tn,T);o.tx=Math.max(o.tx,T);
+    o.p+=H.precipitation[i]||0;o.s+=H.snowfall[i]||0;
+    if(H.freezing_level_height[i]!=null){o.fl+=H.freezing_level_height[i];o.fn++}
+    o.c=Math.max(o.c,H.weather_code[i]||0);o.a+=H.src[i];
+  });
+  let out="",last="";
+  g.forEach(o=>{
+    if(o.day!=last){out+=`<div class="day">${lab(o.day)}</div>`;last=o.day}
+    const temp=mode=="3h"?Math.round(o.t/o.n)+"°":Math.round(o.tn)+"–"+Math.round(o.tx)+"°";
+    out+=`<div class="row"><b>${o.l}</b><span>${ic(o.c)}</span><span class="t">${temp}</span><div>${precipHtml(o.p,o.s,o.fn?o.fl/o.fn:null)}</div></div>`;
+  });
+  return out||"<p>Aucune donnée.</p>";
+}
+
+function viewJ(){
+  const d=D.d;let out='<p class="mu">Fiabilité : ●●● fiable, ●●○ correcte, ●○○ tendance seulement.</p>';
+  d.time.forEach((day,i)=>{
+    const f=D.fl.slice(i*24,i*24+24).filter(x=>x!=null),fl=f.length?f.reduce((a,b)=>a+b,0)/f.length:null;
+    const rel=i<=2?"●●●":i<=6?"●●○":"●○○";
+    out+=`<div class="row" style="grid-template-columns:78px 28px 76px 1fr"><b style="text-transform:capitalize">${lab(day)}<div class="rel">${rel}</div></b><span>${ic(d.weather_code[i])}</span><span class="t">${Math.round(d.temperature_2m_min[i])}° / ${Math.round(d.temperature_2m_max[i])}°</span><div>${precipHtml(d.precipitation_sum[i]||0,d.snowfall_sum[i]||0,fl)}</div></div>`;
+  });
+  return out;
+}
+
+function viewE(){
+  const e=D.e;if(!e)return"<p>La tendance n’est pas disponible pour le moment.</p>";
+  const keys=v=>Object.keys(e).filter(k=>k==v||k.startsWith(v+"_member"));
+  const kt=keys("temperature_2m"),kp=keys("precipitation");
+  let out='<p class="mu">Scénarios de l’ensemble GFS (31 membres) : valeur médiane, puis fourchette entre les scénarios bas et haut. À lire comme une tendance, pas comme une prévision.</p>';
+  const t0=e.time[0].slice(0,10);
+  for(let w=0;w<5;w++){
+    const a=w*168,z=a+168,T=[],P=[];
+    kt.forEach(k=>{const s=e[k].slice(a,z).filter(x=>x!=null);if(s.length)T.push(s.reduce((x,y)=>x+y,0)/s.length)});
+    kp.forEach(k=>{const s=e[k].slice(a,z).filter(x=>x!=null);if(s.length)P.push(s.reduce((x,y)=>x+y,0))});
+    if(!T.length)break;
+    const d1=lab(addDay(t0,w*7)),d2=lab(addDay(t0,w*7+6));
+    out+=`<div class="wk"><b>${d1} → ${d2}</b><div class="t">Température moyenne ${r1(pct(T,.5))} °C <span class="mu">(${r1(pct(T,.1))} à ${r1(pct(T,.9))})</span></div><div class="pr rn">Cumul ${Math.round(pct(P,.5))} mm <span class="mu">(${Math.round(pct(P,.1))} à ${Math.round(pct(P,.9))})</span></div></div>`;
+  }
+  return out;
+}
+
+function render(){
+  $("#name").textContent=cur.n;$("#sub").textContent=cur.sub||"";
+  $("#star").textContent=fav.some(f=>f.lat==cur.lat&&f.lon==cur.lon)?"★":"☆";
+  $("#favs").innerHTML=fav.map((f,i)=>`<div class="chip" style="border:1px solid var(--ln);border-radius:20px"><span data-i="${i}" role="button" tabindex="0">${esc(f.n)}</span><i data-x="${i}" role="button" aria-label="Retirer">×</i></div>`).join("");
+  $("#sub3").style.display=tab=="d"?"flex":"none";
+  if(D)$("#out").innerHTML=tab=="d"?viewD():tab=="j"?viewJ():viewE();
+}
+function pick(c){cur=c;save();D=null;$("#q").value="";$("#res").style.display="none";render();load()}
+
+document.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll("[data-t]").forEach(x=>x.classList.toggle("on",x==b));render()});
+document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll("[data-m]").forEach(x=>x.classList.toggle("on",x==b));render()});
+$("#star").onclick=()=>{const i=fav.findIndex(f=>f.lat==cur.lat&&f.lon==cur.lon);if(i>=0)fav.splice(i,1);else fav.push(cur);save();render()};
+$("#favs").onclick=ev=>{const t=ev.target;if(t.dataset.i!=null)pick(fav[+t.dataset.i]);if(t.dataset.x!=null){fav.splice(+t.dataset.x,1);save();render()}};
+$("#loc").onclick=()=>navigator.geolocation&&navigator.geolocation.getCurrentPosition(p=>pick({n:"Ma position",lat:+p.coords.latitude.toFixed(4),lon:+p.coords.longitude.toFixed(4),sub:""}),()=>{$("#out").innerHTML="<p>Position refusée. Autorise la localisation dans les réglages ou cherche une ville.</p>"});
+let to;
+$("#q").oninput=ev=>{clearTimeout(to);const v=ev.target.value.trim();if(v.length<2){$("#res").style.display="none";return}
+  to=setTimeout(async()=>{try{
+    const r=await j(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(v)}&count=6&language=fr`);
+    const L=(r.results||[]).map(x=>({n:x.name,lat:x.latitude,lon:x.longitude,sub:[x.admin1,x.country].filter(Boolean).join(", ")+(x.elevation!=null?` · ${Math.round(x.elevation)} m`:"")}));
+    $("#res").innerHTML=L.length?L.map((x,i)=>`<div data-r="${i}"><b>${esc(x.n)}</b> <span class="mu">${esc(x.sub)}</span></div>`).join(""):'<div class="mu">Aucun résultat</div>';
+    $("#res").style.display="block";
+    $("#res").onclick=e2=>{const d=e2.target.closest("[data-r]");if(d)pick(L[+d.dataset.r])};
+  }catch(err){}},300)};
+render();load();
+</script>
+</body>
+</html>
